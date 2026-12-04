@@ -1,10 +1,10 @@
 # Paddock
 
-Herdr's Spaces sidebar, by project, with your agents in it. Spaces sit under the
-project they work in, Orca-style: a git repository with its worktrees, or any
-folder you add. Under each space are its agents, with a traffic light, the
-session they're on and how long they've been in that state, and the sub-agents
-they started.
+Herdr's Spaces sidebar, by project, with your agents in it. A project is a named
+group of spaces, nothing more: no folder, no repository. Spaces are in a project
+only when you put them there; the rest are listed on their own. Under each space are its tabs; a tab running
+an agent shows its traffic light, the session it's on and how long it's been in
+that state, with the sub-agents it started under it.
 
 ![Paddock](preview.png)
 
@@ -13,18 +13,27 @@ A mod for the [Herdr](https://herdr.dev) desktop app. It replaces the shipped
 
 ## What it does
 
-- **Projects.** A project is a folder on one machine. A git repository a space opens
-  in becomes one by itself (its worktrees join it); **New project** (the folder-plus
-  button by "Spaces" or by a machine) adds any folder, with a name. Projects stay
-  when their spaces close, dimmed, so their **+** can open one again.
-- **Which project a space is in:** its repository's, else the deepest project folder
-  holding where it works now. Drag a space onto a project to put it there, or onto
-  the dashed "Drop here to take it out of its project" zone to take it out.
+- **Projects.** **New project** (the stack button by "Spaces" or by a machine) asks
+  only for a name, which no other project on that machine may have (case doesn't
+  count). Projects belong to a machine, stay when their spaces close
+  (dimmed, so their **+** can open one again) and never appear by themselves.
+- **Which project a space is in:** the one you put it in, else none. Drag a space onto
+  a project to put it there, or onto the dashed "Drop here to take it out of its
+  project" zone to take it out. Where a space works (its folder, its repository)
+  doesn't matter.
+- **Spaces in no project** always come first; below them, under a small "Projects"
+  label, the projects (the label shows once a machine has one).
 - **A project's row:** fold it, drag it to reorder, **+** (on hover) for a new space
-  in its folder, right-click for **New space here**, **Edit project…** (name and
-  folder) and **Remove project** (the folder and its spaces stay). Folded, it shows
-  a spinner when an agent inside works and a dot when one needs you or is done.
-- **Agents under their space:** a light in the theme's status colors (needs you,
+  in it, right-click for **New space here**, **Rename project…** and **Remove
+  project** (its spaces stay, in no project). Folded, it shows a spinner when an
+  agent inside works and a dot when one needs you or is done. A new space starts in
+  the focused terminal's folder, as Herdr's own **+** does.
+- **Tabs under their space:** every tab, named as Herdr's tab bar names it (the name
+  you gave it, else its program: "Claude Code", "fish", "Neovim"), with its program's
+  icon and, for a tab with several panes, their count. A click shows the tab;
+  right-click opens Herdr's tab menu. Put-away (settled) tabs are dimmed.
+- **Agents in their tab:** a tab with one agent is that agent's row; a tab with
+  several lists each under it. An agent's row has a light in the theme's status colors (needs you,
   done, working pulsing, a ring when idle), the program, its session (read from its
   terminal title as [herdr-session-titles](https://github.com/choam2426/herdr-session-titles)
   does: Pi, Claude Code and Codex tested; OpenCode from its source) and the time in
@@ -32,11 +41,10 @@ A mod for the [Herdr](https://herdr.dev) desktop app. It replaces the shipped
   tree lines: those started as terminals with `hc run` (a click peeks at one), and,
   with the optional hooks below, those Claude Code, Codex and Pi (pi-subagents) run
   inside themselves (their type and time; a click goes to the parent). The chevron before a space
-  folds its agents.
+  folds its tabs.
 - **Pin** (the pin on a space's row, on hover) keeps a space at the top of its project.
-- **One kind of tile** for every row: a project is a branch (a git repository) or a
-  folder, a space a window in panes, a worktree a branch.
-- **Moving from space-folders?** On first start, its folders become projects.
+- **One kind of tile** for every row: a project is a stack, a space a window in
+  panes, a worktree a branch.
 
 Machines stay apart, as in Herdr: each has its own section and its own projects.
 
@@ -134,27 +142,23 @@ the guess.
 
 - As Herdr's own sidebar does: `git` in your spaces' folders (branch, ahead/behind,
   which repository) and `hc machine ls` every 15 seconds.
-- `git rev-parse` in each project's folder, once and again every 10 minutes, to tell
-  a repository from a plain folder. For a project on another machine, there.
-- Adding or editing a project checks the folder: here by starting `git` in it, on
-  another machine with `sh` there (which also expands `~`).
-- On first start only, it reads `~/.config/herdr-space-folders.json` (the
-  space-folders mod's file) if it exists, to turn its folders into projects.
 - With the optional hooks: see the section above.
-- No network. Projects are kept in Herdr's shared state (`paddock.projects`), per
-  machine. Folds, pins and when each agent last changed state are kept in the mod's
-  own storage; entries for spaces and agents that are gone are dropped.
+- No network. Projects and which spaces are in them are kept in Herdr's shared state
+  (`paddock.projects`), per machine, which Herdr keeps across restarts, with, for a moment after a project's **+**, the space it waits for (`paddock.claim`).
+  Folds, pins and when each agent last changed state are kept in the mod's own
+  storage; entries for spaces and agents that are gone are dropped.
 
 ## Limits
 
 - It's a copy of Herdr 0.1.11's `spaces` mod, so later changes to Herdr's own sidebar
   don't reach it. [RECIPE.md](RECIPE.md) is written so an agent can rebuild it on
   your version.
-- Run on Windows with Herdr 0.1.11, with Pi, Claude Code and Codex agents. macOS and
-  Linux are untested; nothing in it is Windows-only (paths are compared the Windows
-  way, ignoring case, only for drive-letter paths, so on macOS a folder typed in
-  another case is another folder). On another machine, only the folder check was
-  tried (on Linux).
+- Run on Windows with Herdr 0.1.11, with Pi, Claude Code and Codex agents. Projects
+  without folders were checked (`herdr-app check`, the tests) on macOS with Herdr
+  0.1.16. Nothing in it is Windows-only.
+- Herdr doesn't say which space a project's **+** made: Paddock takes the first new
+  space on that machine within 30 seconds. One made elsewhere in that moment would
+  be taken instead.
 - Projects live in this computer's Herdr, so another computer connected to the same
   machine has its own list.
 - The sub-agent hooks were run end to end on Windows with Claude Code, Codex and Pi
@@ -171,8 +175,8 @@ the guess.
 ## Development
 
 ```sh
-npm test    # projects, belonging, drag in and out, reordering, the space-folders import,
-            # sub-agent trees and hook labels
+npm test    # projects, unique names, belonging, drag in and out, reordering,
+            # a project's new space, sub-agent trees and hook labels
 ```
 
 ## License

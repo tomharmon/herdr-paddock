@@ -1,13 +1,18 @@
-// A space's agents, under it in the sidebar as Orca shows them: a traffic light
-// (red: needs you, amber: working, green: done, a ring: idle), the program and the
-// session it's on, and how long it has been in that state. A click goes to it.
-// Folded, the space's row says only the most urgent state (see main.js).
+// A space's tabs, under it in the sidebar, and the agents in them as Orca shows
+// agents: a traffic light (red: needs you, amber: working, green: done, a ring:
+// idle), the program and the session it's on, and how long it has been in that
+// state. A click goes to it. Folded, the space's row says only the most urgent
+// state (see main.js).
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run } from "herdr";
 import { session } from "./session.js";
-import { duration, kidStatus } from "./agents-data.js";
-export { duration, kidStatus, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents-data.js";
+import { duration, kidStatus, tabLabel } from "./agents-data.js";
+export { duration, kidStatus, tree, byParent, hookSubs, joinSubs, sameApp, spaceTabs } from "./agents-data.js";
+
+// Left padding of a row under a space (`inset`: the space is inside a project), one
+// step further in per `depth` (an agent under a tab with several).
+export const indent = (inset, depth = 0) => (inset ? 51 : 33) + depth * 16;
 
 // What a row says: "Pi · Fix login redirect", or the program alone.
 export function label(a) {
@@ -29,11 +34,44 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// One agent's row; `inset` matches its space's row inside a project.
-export function agentRow(a, t, { inset = false, since = 0, now = Date.now() } = {}) {
+// One tab's row under its space: a light when an agent runs in it (its own with one
+// agent, the most urgent with several), its lead pane's program icon, its name (see
+// tabLabel), and with one agent the time it has been in its state. A click shows it:
+// with one agent, focuses that agent's pane. Right-click opens Herdr's tab menu.
+export function tabRow({ tab, lead, agents }, space, t, { pl, since = 0, now = Date.now(), session: s = "", menu }) {
+  const one = agents.length === 1 ? agents[0] : null;
+  const { name, session: detail } = tabLabel(tab, lead, agents, s);
+  const status = one ? one.status : agents.length ? tab.status : null;
+  const pic = icon(lead?.program, 13, t.muted);
+  const on = tab.active && space.active;
+  return h_flex().id(`space-tab-${tab.id}`).h(24).flex_none().pl(pl).pr(8).gap(7).items_center().rounded(6)
+    .text_size(12).cursor_pointer()
+    .when(tab.settled, (el) => el.opacity(0.55))
+    .when(on, (el) => el.bg(t.selected))
+    .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); menu(); })
+    .on_click((_e, cx) => {
+      cx.stop_propagation();
+      if (one) run("pane.focus", { pane: one.pane });
+      else { if (!space.active) run("space.select", { id: space.id }); run("tab.select", { id: tab.id }); }
+    })
+    .child(status ? light(status, t) : div().w(8).flex_none())
+    .child(pic ?? div().w(13).flex_none())
+    .child(div().flex_none().max_w(110).truncate().text_color(status === "idle" || tab.settled ? t.muted : t.foreground).child(name))
+    .when(Boolean(detail), (el) => el.child(div().flex_none().text_color(t.dim).child("·"))
+      .child(div().min_w(0).flex_1().truncate().text_color(t.muted).child(detail)))
+    .when(!detail, (el) => el.child(div().flex_1()))
+    .when(tab.panes > 1, (el) => el.child(h_flex().id(`space-tab-panes-${tab.id}`).flex_none().gap(3).items_center().text_size(11).text_color(t.dim)
+      .tooltip(`${tab.panes} panes`).child(svg("mods/paddock/icons/panels-top-left.svg").size(11)).child(String(tab.panes))))
+    .when(Boolean(one) && since > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))));
+}
+
+// One agent's row, under its tab when the tab has several; `pl` from indent().
+export function agentRow(a, t, { pl, since = 0, now = Date.now() } = {}) {
   const { name, session: s } = label(a);
   const pic = icon(a.program, 13, t.muted);
-  return h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
+  return h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(pl).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .when(a.focused, (el) => el.bg(t.selected))
     .when(!a.focused, (el) => el.hover((st) => st.bg(t.hover)))
@@ -52,18 +90,18 @@ const treeLines = (lines, t) => lines.map((l) => div().self_start().mt(-4).w(9).
   .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
   .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(5)));
 
-const subBox = (id, t, inset) => h_flex().id(id).h(22).flex_none().pl(inset ? 51 : 33).pr(8).items_center().rounded(6)
+const subBox = (id, t, pl) => h_flex().id(id).h(22).flex_none().pl(pl).pr(8).items_center().rounded(6)
   .text_size(11.5).cursor_pointer().hover((st) => st.bg(t.hover))
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 
 // A sub-agent's row under its parent's: tree lines, its light, what it runs.
 // A terminal sub-agent (hc run) peeks open on a click; one an agent runs inside itself
 // (from its hooks) has no terminal, so a click goes to its parent.
-export function subRow(item, t, { inset = false, listed, parent, now = Date.now() }) {
+export function subRow(item, t, { pl, listed, parent, now = Date.now() }) {
   const { lines } = item;
   if (item.hook) {
     const h = item.hook, pic = icon(parent?.program, 12, t.muted);
-    return subBox(`space-hook-${parent?.address}-${h.app}-${h.id}`, t, inset)
+    return subBox(`space-hook-${parent?.address}-${h.app}-${h.id}`, t, pl)
       .tooltip(`${parent?.program?.name || h.app} subagent${h.type ? `: ${h.type}` : ""}`)
       .on_click((_e, cx) => { cx.stop_propagation(); if (parent?.pane) run("pane.focus", { pane: parent.pane }); })
       .children(treeLines(lines, t))
@@ -73,7 +111,7 @@ export function subRow(item, t, { inset = false, listed, parent, now = Date.now(
       .when(h.at > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - h.at))));
   }
   const { k } = item, pic = icon(k.program, 12, t.muted);
-  return subBox(`space-sub-${k.address}`, t, inset)
+  return subBox(`space-sub-${k.address}`, t, pl)
     .on_click((_e, cx) => { cx.stop_propagation(); run("terminal.peek", { terminal: k.address }); })
     .children(treeLines(lines, t))
     .child(div().mr(6).child(light(kidStatus(k, listed), t, 7)))

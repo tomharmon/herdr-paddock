@@ -79,3 +79,24 @@ export function tree(kids, addr, lead = [], seen = new Set([addr])) {
     return [{ k, lines: [...lead, last ? "└" : "├"] }, ...tree(kids, k.address, [...lead, last ? "" : "│"], seen)];
   });
 }
+
+// A space's tabs in order, each with its agents (agents() of that tab) and its lead
+// pane: its first agent's, as Herdr's tab bar picks it, else its focused pane, else
+// its first. `panes`, `agents`: panes() and agents(), read once by the caller.
+export function spaceTabs(space, panes, agents) {
+  return (space?.tabs ?? []).map((tab) => {
+    const mine = panes.filter((p) => p.tab === tab.id);
+    const lead = mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0] ?? null;
+    return { tab, lead, agents: agents.filter((a) => a.tab === tab.id) };
+  });
+}
+
+// What a tab's row says: { name, session }. The name someone gave the tab, else its
+// lead's program ("Claude Code", "zsh"), else "Terminal"; the session only when the
+// tab has one agent (`session`: that agent's, "" for none), and not when it repeats
+// the name.
+export function tabLabel(tab, lead, agents, session = "") {
+  const name = tab.named ? tab.name : lead?.program?.name || (lead?.mod ?? "Terminal");
+  const s = agents.length === 1 ? session : "";
+  return { name, session: s && s !== name ? s : "" };
+}

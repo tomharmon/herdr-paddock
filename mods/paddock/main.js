@@ -1,6 +1,6 @@
 // Modified from Herdr 0.1.11's shipped "spaces" mod (Apache-2.0, github.com/herdrdev/herdr-app):
-// spaces grouped by project (a folder on a machine, a git repo or not), as Orca does,
-// with their agents under them. See projects.js and agents.js.
+// spaces grouped into projects (named groups a space is put into), with their tabs
+// under them and the agents in those. See projects.js and agents.js.
 //
 // From the shipped mod: worktrees found from git, spaces grouped by machine when
 // more than one is known, and after a space's name the repo its first terminal is
@@ -9,10 +9,11 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props, home, readTextFile } from "herdr";
-import { agentRow, subRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
-import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced } from "./projects.js";
-import { Overlay, STORE, store, openMenu, openAdd, newSpaceIn } from "./overlay.js";
+import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props } from "herdr";
+import { agentRow, subRow, tabRow, indent, tree, byParent, hookSubs, joinSubs, sameApp, spaceTabs } from "./agents.js";
+import { session } from "./session.js";
+import { groupRows, projectList, urgent, placedOf, placeSpace, reorderProject, prunePlaced, claimNew } from "./projects.js";
+import { Overlay, STORE, CLAIM, store, openMenu, openAdd, newSpaceIn } from "./overlay.js";
 
 // A short stable id for an element from any string (a project's key).
 const hash = (s) => [...String(s)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261).toString(36);
@@ -59,17 +60,6 @@ export default class Spaces extends View {
   init(_props, cx) {
     // The same mod draws its popups (a project's menu, its dialogs): see overlay.js.
     if (props()?.role) { this.part = new Overlay(); this.part.init(cx); return; }
-    // On first start (no projects kept yet): the folders of the space-folders mod, if it
-    // was used here, become projects.
-    if (!localStorage.getItem("imported") && !shared(STORE)) {
-      localStorage.setItem("imported", "1");
-      cx.spawn(async (cx) => {
-        const text = await readTextFile(`${home()}/.config/herdr-space-folders.json`).catch(() => null);
-        const found = text ? fromSpaceFolders(text, home()) : [];
-        if (found.length) setShared(STORE, found.reduce((s, f) => addProject(s, null, f.root, { name: f.name }), store()));
-        cx.notify();
-      });
-    }
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
@@ -93,12 +83,9 @@ export default class Spaces extends View {
     this.pins = new Set(JSON.parse(localStorage.getItem("pins") ?? "[]"));
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.byspace = {};
-    this.repoOf = {}; // JSON [machine, project folder] -> { v: in a git repo (null: unknown), at, busy }
-    this.repoAsk = new Set();
     // The agents' times, while any is shown.
     cx.timer.every(30000, (cx) => { if (Object.keys(this.byspace).length) cx.notify(); });
     this.projectOf = {}; // space index -> its project's id, or null
-    this.naturalOf = {}; // space index -> the project its folder or repo puts it in
     this.overProject = null; // a project (or "out") a dragged space is over
     this.moving = null; // a project being dragged: { key, id, machine, n }
     this.overMove = null;
@@ -112,28 +99,29 @@ export default class Spaces extends View {
   checkNew(cx) {
     const now = Date.now();
     const sp = spaces();
+    this.claim(sp, now);
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
-    if (this.repoAsk.size) this.askRepos(cx);
   }
 
-  // Projects' folders: in a git work tree or not ("true" from git). Each folder on
-  // its own, so a slow machine doesn't hold up the rest.
-  askRepos(cx) {
-    const keys = [...this.repoAsk];
-    this.repoAsk.clear();
-    for (const key of keys) {
-      const [on, root] = JSON.parse(key);
-      cx.spawn(async (cx) => {
-        const r = await exec("git", ["-C", root, "rev-parse", "--is-inside-work-tree"], { on }).catch(() => null);
-        const was = this.repoOf[key]?.v ?? null;
-        // Unreachable (a machine away): keep what it knew; asked again in a minute.
-        this.repoOf[key] = { v: r ? r.code === 0 && r.stdout.trim() === "true" : was, at: Date.now(), failed: !r, busy: false };
-        if (!r || this.repoOf[key].v !== was) cx.notify();
-      });
-    }
+  // A space a project's + asked for: put into the project as soon as Herdr lists it,
+  // before its row shows (see claimNew), with the project unfolded to show it. Asked
+  // on every render too, so the new row never draws outside the project first.
+  claim(sp, now) {
+    const c = shared(CLAIM);
+    const got = claimNew(c, sp, now);
+    if (!got) return;
+    if (got.id) { setShared(STORE, placeSpace(store(), c.machine, got.id, c.project)); this.unfold(c.machine, c.project); }
+    setShared(CLAIM, null);
+  }
+
+  // A project shown open (a space just went into it).
+  unfold(machine, id) {
+    const key = `${machine ?? ""}:${id}`;
+    if (!this.closed.delete(key)) return;
+    localStorage.setItem("projects.folded", JSON.stringify([...this.closed]));
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -283,7 +271,7 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const rows = this.ordered();
     // A space's row, then its agents' (as many elements as that takes).
-    const draw = (r) => (collapsed ? [this.compact(r, t)] : [this.row(r, t), ...this.agentRows(r, t)]);
+    const draw = (r) => (collapsed ? [this.compact(r, t)] : [this.row(r, t), ...this.tabRows(r, t)]);
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -311,7 +299,7 @@ export default class Spaces extends View {
           .when(connected, el => el.child(div().id(`machine-project-${m ?? "local"}`).flex_none().px(3).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .tooltip("New project")
             .on_click((_e, cx) => { cx.stop_propagation(); openAdd(m); })
-            .child(svg("mods/workspace-chrome/folder-plus.svg").size(12))))
+            .child(svg("mods/workspace-chrome/layers.svg").size(12))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
@@ -325,51 +313,36 @@ export default class Spaces extends View {
     });
   }
 
-  // One machine's rows: its projects (a header, then their spaces; empty ones too),
-  // then the spaces in none; or as Herdr lists them. On the narrow rail, a project
-  // is its tile. A repo a space opens in joins the machine's projects by itself.
+  // One machine's rows: the spaces in no project, always first; then, once it has a
+  // project, a "Projects" label and its projects (a header, then their spaces; empty
+  // ones too). On the narrow rail the label is a thin line and a project is its tile.
   section(rows, draw, t, collapsed, machine) {
-    const ps = panes();
-    const placed = rows.map((r) => ({ ...r, place: place(r.w, ps) }));
-    let s = store();
-    // Written only when a repo was found, never on a plain render.
-    const repos = reposToAdd(s, machine, placed);
-    if (repos.length) {
-      for (const f of repos) s = addProject(s, machine, f.root, { name: f.name, auto: true });
-      setShared(STORE, s);
-    }
-    const list = projectList(s, machine);
-    const { projects, loose } = groupRows(list, placed, placedOf(s, machine));
-    for (const r of placed) this.naturalOf[r.i] = naturalProject(list, r)?.id ?? null;
+    const s = store();
+    const { projects, loose } = groupRows(projectList(s, machine), rows, placedOf(s, machine));
     for (const p of projects) for (const r of p.rows) this.projectOf[r.i] = p.id;
     for (const r of loose) this.projectOf[r.i] = null;
     const inset = (r) => draw({ ...r, tree: null, inset: true });
     const pinned = (list) => [...list.filter((r) => this.pins.has(r.w.id)), ...list.filter((r) => !this.pins.has(r.w.id))];
-    return [
-      ...projects.flatMap((p, n) => {
-        const key = `${machine ?? ""}:${p.id}`;
-        return [this.projectHead({ ...p, machine, key, n }, t, collapsed), ...(this.closed.has(key) ? [] : pinned(p.rows).flatMap(collapsed ? draw : inset))];
-      }),
-      ...pinned(loose).flatMap((r) => draw({ ...r, tree: null, worktree: Boolean(r.g?.linked) })),
-    ];
+    const top = pinned(loose).flatMap((r) => draw({ ...r, tree: null, worktree: Boolean(r.g?.linked) }));
+    if (!projects.length) return top;
+    return [...top, this.projectsLabel(machine, t, collapsed), ...projects.flatMap((p, n) => {
+      const key = `${machine ?? ""}:${p.id}`;
+      return [this.projectHead({ ...p, machine, key, n }, t, collapsed), ...(this.closed.has(key) ? [] : pinned(p.rows).flatMap(collapsed ? draw : inset))];
+    })];
   }
 
-  // A project's tile: its color with a white mark, or plain; a branch for a repo, a folder otherwise.
-  // Whether a project's folder is in a git repo, asked of git there once per folder
-  // (see checkNew); until it answers, a project found from a repo, or holding a
-  // space in one, is taken for one.
-  isRepo(p) {
-    const key = JSON.stringify([p.machine ?? null, p.root]), k = this.repoOf[key];
-    // Asked once, again after 10 minutes (a git init), or a minute after it couldn't be.
-    const age = k ? Date.now() - k.at : Infinity;
-    if (!k?.busy && (!k || age > (k.failed ? 60000 : 600000))) { this.repoOf[key] = { ...(k ?? { v: null, at: 0 }), busy: true }; this.repoAsk.add(key); }
-    return this.repoOf[key].v ?? (p.auto || p.rows.some((r) => r.g));
+  // Between a machine's spaces and its projects: "Projects", small and dim like the
+  // "Spaces" header; a thin line on the narrow rail.
+  projectsLabel(machine, t, collapsed) {
+    const el = div().id(`projects-label-${machine ?? "local"}`).flex_none();
+    if (collapsed) return el.mt(6).mb(4).mx(4).h(1).bg(t.border);
+    return el.mb(2).pl(8).h(22).flex().items_center().text_size(11.5).text_color(t.dim).child("Projects");
   }
 
+  // A project's tile: a stack (Lucide's layers), a group of spaces.
   projectTile(p, t) {
-    const repo = this.isRepo(p);
     return h_flex().size(18).flex_none().rounded(5).items_center().justify_center().bg(t.raised)
-      .child(svg(`mods/workspace-chrome/${repo ? "git-branch" : "folder"}.svg`).size(12).text_color(t.muted));
+      .child(svg("mods/workspace-chrome/layers.svg").size(12).text_color(t.muted));
   }
 
   // A project's row, Orca's way round: chevron, tile, name, then what's inside when
@@ -426,11 +399,12 @@ export default class Spaces extends View {
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(p.rows.length)));
   }
 
-  // A space dragged into a project (`id`), or out of its own (null).
+  // A space dragged into a project (`id`, which unfolds to show it), or out of its own (null).
   place(index, id) {
     const s = spaces()[index];
     if (!s) return;
-    setShared(STORE, placeSpace(store(), s.machine ?? null, s.id, id, { natural: this.naturalOf[index] ?? null }));
+    setShared(STORE, placeSpace(store(), s.machine ?? null, s.id, id));
+    if (id) this.unfold(s.machine ?? null, id);
   }
 
   endDrag() {
@@ -511,7 +485,7 @@ export default class Spaces extends View {
           .items_center()
           .when(Boolean(inset), el => el.pl(18))
           .when(Boolean(tree), el => el.pl(22))
-          .child(this.agentChevron(w, t))
+          .child(this.tabChevron(w, t))
           .when(Boolean(tree), el => el.child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           // A space's tile, as a project's: a window split in panes (Lucide's panels-top-left),
           // or a branch for a worktree.
@@ -519,7 +493,7 @@ export default class Spaces extends View {
             .child(svg(worktree ? "mods/workspace-chrome/git-branch.svg" : "mods/paddock/icons/panels-top-left.svg").size(12).text_color(t.muted))))
           .child(div().flex_shrink(0).max_w(150).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
-          .child(this.agentStatus(w, t))
+          .child(this.foldedStatus(w, t))
           .child(this.pinButton(w, t)),
       );
   }
@@ -542,11 +516,13 @@ export default class Spaces extends View {
       .child(svg("mods/workspace-chrome/pin.svg").size(12));
   }
 
-  // ---- agents under their space ----
+  // ---- tabs and agents under their space ----
 
   // Each space's agents, and when each last changed state (kept, as the Agents list does).
   readAgents() {
     const now = Date.now(), by = {}, list = agents();
+    this.agentList = list;
+    this.paneList = panes();
     let dirty = false;
     // Live terminals by parent, for sub-agents.
     const terms = terminals();
@@ -573,7 +549,10 @@ export default class Spaces extends View {
   // away), so a space id never inherits another's.
   prune() {
     const sp = spaces(), ids = new Set(sp.map((s) => s.id));
-    const heard = new Set(sp.map((s) => s.machine ?? null));
+    // A remote machine's list is whole only once its layout is ready: a placement is
+    // all that puts a space in a project, so it must never go for a space still loading.
+    const ready = new Set(machines().filter((m) => m.layout === "ready").map((m) => m.name));
+    const heard = new Set(sp.map((s) => s.machine ?? null).filter((m) => m === null || ready.has(m)));
     const machineOf = (id) => (id.includes("/") ? id.split("/")[0] : null);
     const gone = (id) => heard.has(machineOf(id)) && !ids.has(id);
     for (const [set, name] of [[this.pins, "pins"], [this.shut, "agents.folded"]]) {
@@ -587,28 +566,33 @@ export default class Spaces extends View {
     if (s !== before) setShared(STORE, s);
   }
 
-  agentRows({ w, inset }, t) {
-    const list = this.byspace[w.id] ?? [];
-    if (!list.length || this.shut.has(w.id)) return [];
-    const now = Date.now();
-    // Each agent, then its sub-agents under it: those it started as terminals (hc run),
-    // then those it runs inside itself (from its hooks).
-    return list.flatMap((a) => [
-      agentRow(a, t, { inset, since: this.changed[a.address]?.at ?? 0, now }),
-      ...joinSubs(tree(this.kids ?? new Map(), a.address), (this.hooked?.get(a.address) ?? []).filter((h) => sameApp(a.app, h.app)))
-        .map((s) => subRow(s, t, { inset, listed: this.listed, parent: a, now })),
-    ]);
+  // A space's tabs, each with what runs in it: a tab with one agent is that agent's
+  // row (its light, session and time) with its sub-agents under it; a tab with several
+  // has a row per agent under it, each with its sub-agents.
+  tabRows({ w, inset }, t) {
+    if (this.shut.has(w.id)) return [];
+    const now = Date.now(), pl = indent(inset);
+    const subs = (a, pl) => joinSubs(tree(this.kids ?? new Map(), a.address), (this.hooked?.get(a.address) ?? []).filter((h) => sameApp(a.app, h.app)))
+      .map((s) => subRow(s, t, { pl, listed: this.listed, parent: a, now }));
+    const since = (a) => this.changed[a.address]?.at ?? 0;
+    return spaceTabs(w, this.paneList ?? [], this.agentList ?? []).flatMap((x) => {
+      const one = x.agents.length === 1 ? x.agents[0] : null;
+      const menu = () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: x.tab.id, space: w.id } } });
+      const head = tabRow(x, w, t, { pl, now, since: one ? since(one) : 0, session: one ? session(one) : "", menu });
+      if (one) return [head, ...subs(one, pl)];
+      const deeper = indent(inset, 1);
+      return [head, ...x.agents.flatMap((a) => [agentRow(a, t, { pl: deeper, since: since(a), now }), ...subs(a, deeper)])];
+    });
   }
 
-  // Before a space's tile, as on a project's row: a chevron folding its agents (an
-  // empty slot when it has none, so the rows line up).
-  agentChevron(w, t) {
-    const list = this.byspace[w.id] ?? [];
-    if (!list.length) return div().w(11).flex_none();
+  // Before a space's tile, as on a project's row: a chevron folding its tabs.
+  tabChevron(w, t) {
+    const n = (w.tabs ?? []).length;
+    if (!n) return div().w(11).flex_none();
     const shut = this.shut.has(w.id);
     return div().id(`space-agents-${w.id}`).flex_none().rounded(3).cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .tooltip(shut ? `Show its ${list.length > 1 ? `${list.length} agents` : "agent"}` : "Hide its agents")
+      .tooltip(shut ? `Show its ${n > 1 ? `${n} tabs` : "tab"}` : "Hide its tabs")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
@@ -620,9 +604,9 @@ export default class Spaces extends View {
       .child(svg(`mods/workspace-chrome/chevron-${shut ? "right" : "down"}.svg`).size(11).text_color(t.dim));
   }
 
-  // At a space row's right end while its agents are folded, as a folded project
-  // shows it: a spinner while one works, a dot when one needs you or is done.
-  agentStatus(w, t) {
+  // At a space row's right end while its tabs are folded, as a folded project shows
+  // it: a spinner while an agent works, a dot when one needs you or is done.
+  foldedStatus(w, t) {
     const list = this.byspace[w.id] ?? [];
     if (!list.length || !this.shut.has(w.id)) return div();
     const status = urgent(list.map((a) => a.status));
@@ -647,6 +631,7 @@ export default class Spaces extends View {
 
   render(cx) {
     if (this.part) return this.part.render(cx);
+    this.claim(spaces(), Date.now());
     this.readAgents();
     const t = theme();
     const collapsed = narrow();
@@ -663,14 +648,14 @@ export default class Spaces extends View {
     }
     if (changed) setShared("space.colors", kept);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
+      .child(h_flex().id("spaces-head").h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(!collapsed, el => el.child("Spaces"))
         .child(h_flex().flex_none().items_center()
           .when(!collapsed, el => el.child(div().id("project-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
             .hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip("New project: a folder on this computer")
+            .tooltip("New project")
             .on_click(() => openAdd(null))
-            .child(svg("mods/workspace-chrome/folder-plus.svg").size(14))))
+            .child(svg("mods/workspace-chrome/layers.svg").size(14))))
           .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14)))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")

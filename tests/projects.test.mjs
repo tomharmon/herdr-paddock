@@ -1,6 +1,6 @@
 // node tests/projects.test.mjs: the project list and grouping spaces into it.
-import { repoRoot, norm, inside, addProject, removeProject, editProject, taken, prunePlaced, reorderProject, placeSpace, placedOf, projectList, projectFor, groupRows, reposToAdd, urgent, fromSpaceFolders } from "../mods/paddock/projects.js";
-import { byParent, tree, kidStatus, duration, hookSubs, joinSubs, sameApp, HOOK_MAX_AGE } from "../mods/paddock/agents-data.js";
+import { addProject, removeProject, renameProject, prunePlaced, reorderProject, placeSpace, placedOf, projectList, groupRows, nameTaken, claimNew, CLAIM_MAX_AGE, urgent } from "../mods/paddock/projects.js";
+import { byParent, tree, kidStatus, duration, hookSubs, joinSubs, sameApp, HOOK_MAX_AGE, spaceTabs, tabLabel } from "../mods/paddock/agents-data.js";
 
 let bad = 0, count = 0;
 const check = (what, got, want) => {
@@ -9,126 +9,93 @@ const check = (what, got, want) => {
   if (g !== w) { bad++; console.log(`FAIL ${what}:\n  got  ${g}\n  want ${w}`); }
 };
 
-// Paths
-check("repo root", repoRoot("/home/dev/app/.git"), "/home/dev/app");
-check("repo root, Windows", repoRoot("C:/work/app/.git"), "C:/work/app");
-check("repo root, backslashes", repoRoot("C:\\work\\app\\.git\\"), "C:\\work\\app");
-check("bare repo", repoRoot("/srv/app.git"), "/srv/app.git");
-check("norm Windows", norm("C:\\Work\\App\\"), "c:/work/app");
-check("norm posix keeps case", norm("/Home/Dev/"), "/Home/Dev");
-check("inside", inside("/w/app/src", "/w/app"), true);
-check("inside itself", inside("/w/app", "/w/app"), true);
-check("not a sibling", inside("/w/app2", "/w/app"), false);
-check("inside, Windows mixed", inside("c:\\work\\APP\\src", "C:/Work/app"), true);
-check("posix is case-sensitive", inside("/w/App/src", "/w/app"), false);
-check("inside root /", inside("/w", "/"), true);
-
-// The list
+// The list: a project is a name, nothing else.
 let s = {};
-s = addProject(s, null, "/w/app", { name: "app", auto: true });
-s = addProject(s, null, "/w/notes");
-s = addProject(s, "vps", "/home/u/app", { auto: true });
-check("added", projectList(s, null).map((p) => [p.name, p.auto]), [["app", true], ["notes", false]]);
-check("per machine", projectList(s, "vps").map((p) => p.root), ["/home/u/app"]);
-check("no duplicate", projectList(addProject(s, null, "/w/app/"), null).length, 2);
-const app = projectList(s, null)[0];
-check("renamed", projectList(editProject(s, null, app.id, { name: "Web" }), null)[0].name, "Web");
-check("rename to empty goes back to the folder", projectList(editProject(s, null, app.id, { name: "" }), null)[0].name, "app");
-const gone = removeProject(s, null, app.id);
-check("removed", projectList(gone, null).map((p) => p.name), ["notes"]);
-check("a removed repo isn't added back by itself", projectList(addProject(gone, null, "/w/app", { auto: true }), null).length, 1);
-check("added back by hand", projectList(addProject(gone, null, "/w/app"), null).length, 2);
+s = addProject(s, null, "Web");
+s = addProject(s, null, "  Notes  ");
+s = addProject(s, "vps", "Server");
+check("added, names trimmed", projectList(s, null).map((p) => p.name), ["Web", "Notes"]);
+check("only an id and a name", Object.keys(projectList(s, null)[0]).sort(), ["id", "name"]);
+check("per machine", projectList(s, "vps").map((p) => p.name), ["Server"]);
+check("no name, no project", addProject(s, null, "   "), s);
+check("a name taken: no project", addProject(s, null, "Web"), s);
+check("taken ignores case and spaces", addProject(s, null, "  web "), s);
+check("same name on another machine is fine", projectList(addProject(s, "vps", "Web"), "vps").map((p) => p.name), ["Server", "Web"]);
+check("nameTaken", [nameTaken(s, null, "WEB"), nameTaken(s, null, "Site"), nameTaken(s, "vps", "Web")], [true, false, false]);
+check("unique ids", new Set(projectList(addProject(addProject(s, null, "a"), null, "b"), null).map((p) => p.id)).size, 4);
+let seq = [0.5, 0.5, 0.25];
+const clash = addProject(addProject({}, null, "x", { rand: () => seq.shift() }), null, "y", { rand: () => seq.shift() });
+check("an id already in the list is drawn again", new Set(projectList(clash, null).map((p) => p.id)).size, 2);
+const [web, notes] = projectList(s, null);
+check("renamed", projectList(renameProject(s, null, web.id, " Site "), null)[0], { ...web, name: "Site" });
+check("rename to empty does nothing", renameProject(s, null, web.id, ""), s);
+check("rename to another project's name does nothing", renameProject(s, null, web.id, "notes"), s);
+check("rename to its own name, new case", projectList(renameProject(s, null, web.id, "WEB"), null)[0].name, "WEB");
+check("nameTaken skips the project itself", nameTaken(s, null, "web", web.id), false);
+check("rename a missing project does nothing", renameProject(s, null, "zzz", "X"), s);
+const gone = removeProject(s, null, web.id);
+check("removed", projectList(gone, null).map((p) => p.name), ["Notes"]);
+check("remove a missing project does nothing", removeProject(s, null, "zzz"), s);
 check("other machine untouched", projectList(gone, "vps").length, 1);
 
-// Belonging
-const list = [
-  { id: "a", root: "/w/app" },
-  { id: "n", root: "/w" },
-  { id: "b", root: "/w/app/packages/b" },
-];
-check("deepest folder wins", projectFor(list, { place: "/w/app/packages/b/src" })?.id, "b");
-check("outer folder", projectFor(list, { place: "/w/other" })?.id, "n");
-check("repo wins over folder", projectFor(list, { place: "/elsewhere/wt", repo: "/w/app" })?.id, "a");
-check("none", projectFor(list, { place: "/tmp" }), null);
-
-const git = (dir, linked = false, name = "app") => ({ name, repo: JSON.stringify([null, dir]), linked });
-const row = (i, name, place, g = null, status = "idle") => ({ w: { id: `s${i}`, name, status }, i, g, place });
-const rows = [
-  row(0, "scratch", "/tmp/x"),
-  row(1, "fix-login", "/wt/app/fix-login", git("/w/app/.git", true)),
-  row(2, "app", "/w/app", git("/w/app/.git")),
-  row(3, "notes", "/w/notes"),
-];
-const projects = [{ id: "a", root: "/w/app", name: "app" }, { id: "n", root: "/w/notes", name: "notes" }, { id: "e", root: "/w/empty", name: "empty" }];
-const g = groupRows(projects, rows);
-check("grouped in list order, empty kept", g.projects.map((p) => [p.name, p.rows.map((r) => r.w.name)]), [["app", ["app", "fix-login"]], ["notes", ["notes"]], ["empty", []]]);
+// Belonging: only where a space was put.
+const git = (linked = false) => ({ name: "app", repo: JSON.stringify([null, "/w/app/.git"]), linked });
+const row = (i, name, g = null, status = "idle") => ({ w: { id: `s${i}`, name, status }, i, g });
+const rows = [row(0, "scratch"), row(1, "fix-login", git(true)), row(2, "app", git()), row(3, "notes")];
+const projects = [{ id: "a", name: "App" }, { id: "n", name: "Notes" }, { id: "e", name: "Empty" }];
+check("nothing put anywhere: all loose", groupRows(projects, rows).loose.map((r) => r.w.name), ["scratch", "fix-login", "app", "notes"]);
+check("nothing put anywhere: projects kept, empty", groupRows(projects, rows).projects.map((p) => [p.name, p.rows.length]), [["App", 0], ["Notes", 0], ["Empty", 0]]);
+const g = groupRows(projects, rows, { s1: "a", s2: "a", s3: "n" });
+check("grouped in list order, main before worktree", g.projects.map((p) => [p.name, p.rows.map((r) => r.w.name)]), [["App", ["app", "fix-login"]], ["Notes", ["notes"]], ["Empty", []]]);
 check("worktree flag", g.projects[0].rows.map((r) => r.worktree), [false, true]);
 check("loose", g.loose.map((r) => r.w.name), ["scratch"]);
+check("put in a project that's gone: loose", groupRows(projects, rows, { s0: "zzz" }).loose.map((r) => r.w.name), ["scratch", "fix-login", "app", "notes"]);
+check("an old store's \"\" placement: loose", groupRows(projects, rows, { s0: "" }).loose.length, 4);
 
-// Dragged in and out
-check("dragged into notes", groupRows(projects, rows, { s0: "n" }).projects[1].rows.map((r) => r.w.name), ["scratch", "notes"]);
-check("dragged out of app", groupRows(projects, rows, { s2: "" }).loose.map((r) => r.w.name), ["scratch", "app"]);
-check("dragged to a project that's gone", groupRows(projects, rows, { s0: "zzz" }).loose.map((r) => r.w.name), ["scratch"]);
-
-let d = addProject(addProject({}, null, "/w/app"), null, "/w/notes");
+let d = addProject(addProject({}, null, "App"), null, "Notes");
 const [pa, pn] = projectList(d, null);
 d = placeSpace(d, null, "s0", pn.id);
 check("place into", placedOf(d, null), { s0: pn.id });
-check("place out of a dragged-in project forgets it", placedOf(placeSpace(d, null, "s0", null), null), {});
-check("place out of its natural project keeps it out", placedOf(placeSpace(d, null, "s2", null, { natural: pa.id }), null), { s0: pn.id, s2: "" });
-check("place back into its natural project forgets the drag", placedOf(placeSpace(placeSpace(d, null, "s2", null, { natural: pa.id }), null, "s2", pa.id, { natural: pa.id }), null), { s0: pn.id });
+check("move to another project", placedOf(placeSpace(d, null, "s0", pa.id), null), { s0: pa.id });
+check("take out", placedOf(placeSpace(d, null, "s0", null), null), {});
+check("take out a space in none: still none", placedOf(placeSpace(d, null, "s5", null), null), { s0: pn.id });
 check("place into a missing project does nothing", placeSpace(d, null, "s9", "zzz"), d);
-check("removing a project forgets spaces dragged into it", placedOf(removeProject(d, null, pn.id), null), {});
+check("removing a project frees its spaces", placedOf(removeProject(d, null, pn.id), null), {});
+check("an old store's fields aren't written back", Object.keys(placeSpace({ "": { list: [{ id: "p1", name: "x", root: "/x", auto: true }], removed: ["/y"], of: {} } }, null, "s1", "p1")[""]).sort(), ["list", "of"]);
 
-// Edit, order
-check("edit name and folder", projectList(editProject(d, null, pa.id, { name: "Web", root: "/w/web" }), null)[0], { ...pa, root: "/w/web", name: "Web" });
-check("edit, empty name follows the new folder", projectList(editProject(d, null, pa.id, { name: "", root: "/w/web" }), null)[0].name, "web");
-let o = addProject(d, null, "/w/c");
+// Order
+let o = addProject(d, null, "C");
 const pc = projectList(o, null)[2];
-check("move down", projectList(reorderProject(o, null, pa.id, pc.id), null).map((p) => p.name), ["notes", "c", "app"]);
-check("move up", projectList(reorderProject(o, null, pc.id, pa.id), null).map((p) => p.name), ["c", "app", "notes"]);
+check("move down", projectList(reorderProject(o, null, pa.id, pc.id), null).map((p) => p.name), ["Notes", "C", "App"]);
+check("move up", projectList(reorderProject(o, null, pc.id, pa.id), null).map((p) => p.name), ["C", "App", "Notes"]);
 check("move onto itself", reorderProject(o, null, pa.id, pa.id), o);
-
-check("repos to add", reposToAdd({}, null, rows), [{ root: "/w/app", name: "app" }]);
-check("repos already listed", reposToAdd(addProject({}, null, "/w/app"), null, rows), []);
-check("repos removed", reposToAdd(removeProject(addProject({}, null, "/w/app"), null, projectList(addProject({}, null, "/w/app"), null)[0].id), null, rows), []);
 
 check("urgent", urgent(["idle", "working", "done"]), "done");
 check("urgent blocked", urgent(["done", "blocked"]), "blocked");
 check("urgent none", urgent([undefined, null]), null);
 
-const sf = JSON.stringify({ list: [{ id: "f1", name: "Work", path: "~\\code\\work" }, { id: "f2", name: "No path" }, { id: "f3", name: "Abs", path: "/srv/x" }] });
-check("from space-folders", fromSpaceFolders(sf, "C:\\Users\\dev"), [{ root: "C:\\Users\\dev\\code\\work", name: "Work" }, { root: "/srv/x", name: "Abs" }]);
-check("from a broken file", fromSpaceFolders("{", "/home/dev"), []);
-
-// Edit: a folder another project has is refused; the old folder is remembered.
-const twoP = addProject(addProject({}, null, "/w/one"), null, "/w/two");
-const [p1, p2] = projectList(twoP, null);
-check("edit onto another project's folder is refused", editProject(twoP, null, p1.id, { root: "/w/two" }), twoP);
-check("taken", [taken(twoP, null, "/w/two/"), taken(twoP, null, "/w/two", p2.id), taken(twoP, null, "/w/three")], [true, false, false]);
-const moved = editProject(twoP, null, p1.id, { root: "/w/uno" });
-check("moved folder remembered", moved[""].removed, ["/w/one"]);
-check("the old repo isn't added back by itself", projectList(addProject(moved, null, "/w/one", { auto: true }), null).length, 2);
-check("moving back clears it", editProject(moved, null, p1.id, { root: "/w/one" })[""].removed, ["/w/uno"]);
-// Ids stay unique when a folder comes back to a listed project's old id.
-const back = addProject(moved, null, "/w/one");
-check("unique ids", new Set(projectList(back, null).map((p) => p.id)).size, 3);
-
 // Pruning placements of spaces that are gone.
-let pl = placeSpace(placeSpace(twoP, null, "s1", p1.id), null, "s2", p2.id);
-check("prune keeps live", placedOf(prunePlaced(pl, null, new Set(["s1", "s2"])), null), { s1: p1.id, s2: p2.id });
-check("prune drops gone", placedOf(prunePlaced(pl, null, new Set(["s1"])), null), { s1: p1.id });
-check("prune with nothing gone is the same store", prunePlaced(pl, null, new Set(["s1", "s2"])), pl);
+let pl = placeSpace(placeSpace(d, null, "s1", pa.id), null, "s2", pn.id);
+check("prune keeps live", placedOf(prunePlaced(pl, null, new Set(["s0", "s1", "s2"])), null), { s0: pn.id, s1: pa.id, s2: pn.id });
+check("prune drops gone", placedOf(prunePlaced(pl, null, new Set(["s1"])), null), { s1: pa.id });
+check("prune with nothing gone is the same store", prunePlaced(pl, null, new Set(["s0", "s1", "s2"])), pl);
 
-// Another machine: its own list, prefixed space ids, its repos.
-let vps = addProject({}, "vps", "/home/u/app", { auto: true });
+// A project's +: the next space on its machine goes into it.
+const claim = { machine: null, project: "p1", ids: ["s1", "s2"], at: 1000 };
+check("no claim", claimNew(null, [{ id: "s1" }], 1000), null);
+check("nothing new yet", claimNew(claim, [{ id: "s1" }, { id: "s2" }], 2000), null);
+check("the new one", claimNew(claim, [{ id: "s1" }, { id: "s3" }, { id: "s2" }], 2000), { id: "s3" });
+check("not one on another machine", claimNew(claim, [{ id: "vps/s9", machine: "vps" }, { id: "s1" }, { id: "s2" }], 2000), null);
+check("on its machine", claimNew({ ...claim, machine: "vps", ids: ["vps/s1"] }, [{ id: "s7" }, { id: "vps/s1", machine: "vps" }, { id: "vps/s2", machine: "vps" }], 2000), { id: "vps/s2" });
+check("expired", claimNew(claim, [{ id: "s1" }, { id: "s2" }], 1001 + CLAIM_MAX_AGE), { expired: true });
+
+// Another machine: its own list, prefixed space ids.
+let vps = addProject({}, "vps", "Server");
 const pv = projectList(vps, "vps")[0];
 vps = placeSpace(vps, "vps", "vps/sp1", pv.id);
 check("remote placement by prefixed id", placedOf(vps, "vps"), { "vps/sp1": pv.id });
 check("this computer untouched", projectList(vps, null), []);
-const remoteRows = [{ w: { id: "vps/sp2", name: "app" }, i: 0, place: "/home/u/app/src", g: { name: "app", repo: JSON.stringify(["vps", "/home/u/app/.git"]), linked: false } }];
-check("remote repo already listed", reposToAdd(vps, "vps", remoteRows), []);
-check("remote row belongs", groupRows(projectList(vps, "vps"), remoteRows, placedOf(vps, "vps")).projects[0].rows.map((r) => r.w.id), ["vps/sp2"]);
+check("remote row belongs", groupRows(projectList(vps, "vps"), [{ w: { id: "vps/sp1" }, i: 0, g: null }], placedOf(vps, "vps")).projects[0].rows.map((r) => r.w.id), ["vps/sp1"]);
 
 // The agent rows' data.
 const kidsOf = byParent([
@@ -169,6 +136,31 @@ const deeper = byParent([
   { address: "u4", parent: "u3", state: "live" },
 ]);
 check("joined under a last child with children", joinSubs(tree(deeper, "u1"), [{ id: "h", app: "codex", type: "", at: 1 }]).map((s) => (s.k ? s.k.address : s.hook.id) + ":" + s.lines.join("")), ["u2:├", "u3:├", "u4:│└", "h:└"]);
+
+
+// A space's tabs and what runs in them.
+const shell = { name: "zsh", agent: false }, claude = { name: "Claude Code", agent: true };
+const sp1 = { id: "s1", tabs: [{ id: "t1", name: "1", named: false }, { id: "t2", name: "api", named: true }, { id: "t3", name: "3", named: false }, { id: "t4", name: "4", named: false }] };
+const paneRows = [
+  { pane: "p1", tab: "t1", program: shell, focused: false },
+  { pane: "p2", tab: "t1", program: claude, focused: true },
+  { pane: "p3", tab: "t2", program: claude },
+  { pane: "p4", tab: "t2", program: claude },
+  { pane: "p5", tab: "t3", program: shell, focused: false },
+  { pane: "p6", tab: "t3", program: { name: "Neovim", agent: false }, focused: true },
+  { pane: "p9", tab: "other", program: shell },
+];
+const agentRows = [{ address: "a2", tab: "t1", pane: "p2" }, { address: "a3", tab: "t2", pane: "p3" }, { address: "a4", tab: "t2", pane: "p4" }];
+const st = spaceTabs(sp1, paneRows, agentRows);
+check("every tab, in order", st.map((x) => x.tab.id), ["t1", "t2", "t3", "t4"]);
+check("lead: the agent's pane, else the focused one, else none", st.map((x) => x.lead?.pane ?? null), ["p2", "p3", "p6", null]);
+check("agents by tab", st.map((x) => x.agents.map((a) => a.address)), [["a2"], ["a3", "a4"], [], []]);
+check("no tabs", spaceTabs({ id: "s" }, paneRows, agentRows), []);
+check("label: one agent, its program and session", tabLabel(st[0].tab, st[0].lead, st[0].agents, "Fix login"), { name: "Claude Code", session: "Fix login" });
+check("label: a named tab keeps its name", tabLabel(st[1].tab, st[1].lead, st[1].agents, "x"), { name: "api", session: "" });
+check("label: no agent, its program", tabLabel(st[2].tab, st[2].lead, st[2].agents), { name: "Neovim", session: "" });
+check("label: nothing in it", tabLabel(st[3].tab, st[3].lead, st[3].agents), { name: "Terminal", session: "" });
+check("label: a session that repeats the name", tabLabel({ name: "Fix", named: true }, null, [{}], "Fix"), { name: "Fix", session: "" });
 
 console.log(bad ? `${bad} of ${count} failed` : `all ${count} passed`);
 process.exit(bad ? 1 : 0);
