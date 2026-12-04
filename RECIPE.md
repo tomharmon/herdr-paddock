@@ -38,30 +38,34 @@ not named here is Herdr's shipped `spaces` mod as it is.
   end: while its tabs are folded the same spinner or dot as a folded project, and a
   12px pin, always when pinned (`muted`), on hover otherwise (`dim`).
 - **A tab's row** under its space, every tab in order, 24px, 6px corners, 12px text,
-  indented 51px (33px under a space outside a project): an 8px light when an agent
-  runs in it (its agent's; with several, the tab's `status`), else an 8px gap; its
-  lead pane's 13px program icon (the first agent's pane, else the focused pane, else
-  the first); its name (the name given, else the lead's program, else "Terminal"; at
-  most 110px); with one agent a `dim` `·` and its session; with several panes their
-  count after an 11px `panels-top-left`; with one agent its time in that state. The
+  indented 49px (31px under a space outside a project) so its icon sits under the
+  space's tile, flush with the tile's glyph: its lead pane's 13px program icon (the first agent's pane,
+  else the focused pane, else the first; a 13px gap without one); its name (the name
+  given, else the lead's program, else "Terminal"; at most 110px); with one agent a
+  `dim` `·` and its session; with several panes their count after an 11px
+  `panels-top-left`; then, when an agent runs in it, an 8px light (its agent's; with
+  several, the tab's `status`) and a 24px right-aligned slot with, for one agent, its
+  time in that state (so every light under a space sits in one column). The
   shown space's active tab is `selected`; a settled tab is at 0.55 opacity. Click:
   with one agent `pane.focus` on its pane, else `space.select` (when another space is
   shown) and `tab.select`; right-click: Herdr's `menu` mod with `{tab: "tab", target:
   {id, space}}`.
-- **An agent's row**, only under a tab with several agents, 16px further in than the
-  tab: an 8px light, the
-  program's 13px icon, its name (at most 110px; `muted` when idle), a `dim` `·` and
-  the session (`muted`, truncated), and on the right the time in that state (`<1m`,
-  `12m`, `3h`, `2d`; 11px `dim`). The focused agent's row is `selected`.
+- **An agent's row**, only under a tab with several agents, 20px further in than the
+  tab (its icon under the tab's name): the program's 13px icon, its name (at most
+  110px; `muted` when idle), a `dim` `·` and the session (`muted`, truncated), and on
+  the right an 8px light and the time in that state (`<1m`, `12m`, `3h`, `2d`; 11px
+  `dim`, in the 24px slot). The focused agent's row is `selected`.
 - **The lights**: blocked a filled `blocked` dot, done a filled `done` dot, working a
   `working` dot pulsing its opacity 0.35↔1 every 1.2 s, idle a 1.5px ring in `idle`
   (else `dim`).
-- **A sub-agent's row**, 22px, 11.5px text, under its parent: tree lines (9px wide,
-  1.5px `input` strokes, `└`/`├` with a 5px rounded corner), a 7px light, its 12px
-  icon and its name (`muted`). A sub-agent from an agent's hooks (one it runs inside
-  itself) draws the same, after the terminal ones: always the working light, its
-  parent's program icon, its type (`Explore`, `general-purpose`, Codex's `default`;
-  "subagent" without one), its time on the right (11px `dim`), and a tooltip
+- **A sub-agent's row**, 22px, 11.5px text, under its parent, 6px further in than
+  the parent's row (the tree line drops from the middle of its icon): tree lines (9px
+  wide, 1.5px `input` strokes, `└`/`├` with a 5px rounded corner), its 12px icon, its
+  name (`muted`), and on the right a 7px light and the empty 24px time slot, in line
+  with the rows above. A sub-agent from an agent's hooks (one it runs inside itself)
+  draws the same, after the terminal ones: its parent's program icon, its type
+  (`Explore`, `general-purpose`, Codex's `default`; "subagent" without one), always
+  the working light, its time in the slot (11px `dim`), and a tooltip
   "<program> subagent: <type>".
 - **While a space is dragged** out of a project: below the list, a 34px dashed box
   (`border`, `accent` while over it) reading "Drop here to take it out of its project".
@@ -159,7 +163,7 @@ not named here is Herdr's shipped `spaces` mod as it is.
   - `overlay.js`: the same mod opened as an overlay (`props().role`): "project-menu"
     (popup), "edit" and "add" (dialogs); `openMenu`, `openEdit`, `openAdd`,
     `newSpaceIn`; the keys `STORE`, `CLAIM`.
-  - `agents.js` (draws): `tabRow`, `agentRow`, `light`, `label`, `subRow`, `indent`.
+  - `agents.js` (draws): `tabRow`, `agentRow`, `light`, `label`, `subRow`, `indent`, `subIndent`.
     `agents-data.js` (no herdr imports, tested): `spaceTabs`, `tabLabel`, `duration`, `kidStatus`, `byParent`, `tree`, `hookSubs`
     (labels `paddock.sub.<app>.<id>` = `{"app","type","at","s"}`, oldest first, older
     than `HOOK_MAX_AGE` dropped), `sameApp`, `joinSubs` (terminal and hook sub-agents in

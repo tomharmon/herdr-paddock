@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props } from "herdr";
-import { agentRow, subRow, tabRow, indent, tree, byParent, hookSubs, joinSubs, sameApp, spaceTabs } from "./agents.js";
+import { agentRow, subRow, tabRow, indent, subIndent, tree, byParent, hookSubs, joinSubs, sameApp, spaceTabs } from "./agents.js";
 import { session } from "./session.js";
 import { groupRows, projectList, urgent, placedOf, placeSpace, reorderProject, prunePlaced, claimNew } from "./projects.js";
 import { Overlay, STORE, CLAIM, store, openMenu, openAdd, newSpaceIn } from "./overlay.js";
@@ -573,7 +573,7 @@ export default class Spaces extends View {
     if (this.shut.has(w.id)) return [];
     const now = Date.now(), pl = indent(inset);
     const subs = (a, pl) => joinSubs(tree(this.kids ?? new Map(), a.address), (this.hooked?.get(a.address) ?? []).filter((h) => sameApp(a.app, h.app)))
-      .map((s) => subRow(s, t, { pl, listed: this.listed, parent: a, now }));
+      .map((s) => subRow(s, t, { pl: subIndent(pl), listed: this.listed, parent: a, now }));
     const since = (a) => this.changed[a.address]?.at ?? 0;
     return spaceTabs(w, this.paneList ?? [], this.agentList ?? []).flatMap((x) => {
       const one = x.agents.length === 1 ? x.agents[0] : null;
